@@ -1,6 +1,10 @@
 # Báo cáo Day 25: SRE cho dịch vụ LLM
 
-Họ tên: Lê Thanh Hà · MSSV: 2A202603901 · Máy đo (CPU, số lõi, OS, Python): Apple M1 Pro, 10 lõi, macOS 27.0.1, Python 3.13.9
+Họ tên: Lê Thanh Hà 
+
+MSSV: 2A202603901 
+
+Máy đo (CPU, số lõi, OS, Python): Apple M1 Pro, 10 lõi, macOS 27.0.1, Python 3.13.9
 
 Mọi số liệu dẫn kèm đường dẫn tệp trong `results/`.
 
@@ -117,4 +121,4 @@ Cửa sổ ngắn bằng khoảng 1/12 cửa sổ dài: cửa sổ dài tránh b
 
 ## Ghi chú dùng AI
 
-Mình dùng Claude Code (Anthropic, mô hình Claude Sonnet 5.5) trong suốt bài làm: để đọc đề và lập kế hoạch, chạy các lệnh `make`/`lab.py`, viết code các hook trong `submission/policy.py` (`is_retryable`, `backoff_delay`, `CircuitBreaker`, `TokenBucket`, `should_shed`, giá trị trong `CONFIG`), viết `submission/alerts.json` và soạn bản nháp báo cáo này. Mình đã kiểm tra lại bằng cách: chạy lại các kịch bản và đối chiếu mọi con số trong báo cáo với `results/` (kể cả `results/before/`), tự tính lại p95 từ `baseline.requests.jsonl`, tự tính lại các phép quy đổi (432 phút, 129.600 request, 2%/5%/10% budget, 6/W) và chạy `python3 -m labkit`. Các nhận định trong B3, C3, D2, D3 và E3 là lập luận hoặc giả định, chưa được đo thực nghiệm; những chỗ đó được ghi rõ trong từng mục.
+Mình dùng Claude Code hỗ trợ mình thực hiện trong suốt bài làm: để đọc đề và lập kế hoạch, chạy các lệnh `make`/`lab.py`, viết code các hook trong `submission/policy.py` (`is_retryable`, `backoff_delay`, `CircuitBreaker`, `TokenBucket`, `should_shed`, giá trị trong `CONFIG`), viết `submission/alerts.json`và hỗ trợ tổng hợp kết quả đề viết báo cáo này. Mình đã kiểm tra lại bằng cách: chạy lại các script và đối chiếu mọi con số trong báo cáo với `results/` (kể cả `results/before/`), tự tính lại p95 từ `baseline.requests.jsonl`, tự tính lại các phép quy đổi (432 phút, 129.600 request, 2%/5%/10% budget, 6/W) và chạy `python3 -m labkit`. Các nhận định trong B3, C3, D2, D3 và E3 là lập luận hoặc giả định, chưa được đo thực nghiệm; những chỗ đó được ghi rõ trong từng mục.
