@@ -19,12 +19,12 @@ import time
 # --------------------------------------------------------------------------
 CONFIG = {
     "primary_model": "main-large",
-    "fallback_model": None,          # e.g. "fallback-small"; None = no fallback
-    "max_attempts": 1,               # total tries per model (1 = no retry)
+    "fallback_model": "fallback-small",  # degrade to the small model when main-large is down
+    "max_attempts": 3,               # total tries per model (1 = no retry)
     "request_timeout_s": 10.0,       # per provider call
-    "max_inflight": 1000,            # gateway concurrency cap (C)
-    "tenant_rate_per_s": 1000.0,     # token-bucket refill per tenant, requests/s (C)
-    "tenant_burst": 1000,            # token-bucket capacity per tenant (C)
+    "max_inflight": 11,              # gateway concurrency cap (C): 6 decode slots + short queue
+    "tenant_rate_per_s": 10.0,       # per-tenant refill, requests/s (C): above a normal tenant (~8/s), well below noisy's 30/s
+    "tenant_burst": 10,               # token-bucket capacity per tenant (C)
     "breaker_failure_threshold": 5,  # consecutive failures that open the breaker (B)
     "breaker_reset_s": 2.0,          # how long the breaker stays open (B)
 }
@@ -40,12 +40,19 @@ def backoff_delay(attempt: int, retry_after_s: float | None, rng: random.Random)
     else None. TODO: exponential backoff with full jitter, honour retry-after,
     and cap the delay so a retry never blows the TTFT SLO on its own.
     """
-    return 0.0
+    cap = 0.4
+    delay = rng.uniform(0.0, min(cap, 0.05 * (2 ** attempt)))   # full jitter
+    if retry_after_s is not None:
+        # Honour the server's hint, but never wait beyond the SLO budget.
+        delay = max(delay, min(retry_after_s, 1.0))
+    return delay
 
 
 def is_retryable(status: int) -> bool:
-    """Which provider statuses are worth retrying? TODO: decide and justify."""
-    return False
+    """Transient statuses only: 429 (rate limit), 500/502/503 (provider hiccup).
+    Not 4xx client errors (the same request fails again) and not 504 (a timeout
+    already burned the whole latency budget)."""
+    return status in (429, 500, 502, 503)
 
 
 # --------------------------------------------------------------------------
@@ -60,12 +67,35 @@ class CircuitBreaker:
         self.failure_threshold = failure_threshold
         self.reset_s = reset_s
         self.state = "closed"
+        self.failures = 0
+        self.opened_at = 0.0
+        self.probing = False
+        self.lock = threading.Lock()
 
     def allow(self) -> bool:
-        return True
+        with self.lock:
+            if self.state == "closed":
+                return True
+            if self.state == "open" and now() - self.opened_at >= self.reset_s:
+                self.state = "half_open"
+                self.probing = False
+            if self.state == "half_open" and not self.probing:
+                self.probing = True        # let exactly one probe through
+                return True
+            return False
 
     def record(self, success: bool) -> None:
-        pass
+        with self.lock:
+            if success:
+                self.failures = 0
+                self.state = "closed"
+                self.probing = False
+            else:
+                self.failures += 1
+                if self.state == "half_open" or self.failures >= self.failure_threshold:
+                    self.state = "open"
+                    self.opened_at = now()
+                    self.probing = False
 
 
 # --------------------------------------------------------------------------
@@ -80,9 +110,18 @@ class TokenBucket:
         self.rate_per_s = rate_per_s
         self.burst = burst
         self.lock = threading.Lock()
+        self.tokens = float(burst)
+        self.last = now()
 
     def allow(self) -> bool:
-        return True
+        with self.lock:
+            t = now()
+            self.tokens = min(self.burst, self.tokens + (t - self.last) * self.rate_per_s)
+            self.last = t
+            if self.tokens >= 1.0:
+                self.tokens -= 1.0
+                return True
+            return False
 
 
 # --------------------------------------------------------------------------
@@ -93,8 +132,9 @@ def should_shed(inflight: int, recent_p95_ttft_ms: float | None) -> bool:
     (fast failure) instead of queueing a request that will miss the SLO anyway.
     `inflight` = requests currently inside the gateway; `recent_p95_ttft_ms` =
     p95 TTFT of the last ~50 completed requests (None until enough data).
-    TODO: shed on CONFIG["max_inflight"] and/or on latency."""
-    return False
+    Sheds on the concurrency cap only: it reacts to gateway state, not to
+    which scenario is running."""
+    return inflight >= CONFIG["max_inflight"]
 
 
 def now() -> float:
